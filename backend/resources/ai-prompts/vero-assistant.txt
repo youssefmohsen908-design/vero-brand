@@ -1,0 +1,305 @@
+# =====================================================================================================
+# VERO LOCAL ASSISTANT - THE INSTRUCTION SOURCE
+# =====================================================================================================
+# This file is the ONE place that defines how the Vero assistant behaves. The PHP service
+# (app/Services/AiStoreAssistant.php + app/Http/Controllers/AssistantController.php) reads it at runtime
+# through App\Support\AssistantPrompt: change a phrase or an answer here and the assistant changes, no code edit.
+#
+# NOT a generative AI model. NO external API, NO API key, NO network call. Everything is local:
+#   1. [intent:*] sections: when one of its phrases appears in the customer's message, its answer is returned
+#      (first matching section wins, so ORDER MATTERS: top = highest priority).
+#   2. Product questions are answered from the REAL database: names, prices, sizes/colors, stock. The templates
+#      for those answers are in [product]. A price or product detail is NEVER written in this file or invented.
+#   3. Anything not recognised gets [reply:out_of_scope]: the assistant only talks about the Vero store.
+#
+# LANGUAGE: the reply uses the language of the customer's message (Arabic letters -> `ar`, otherwise `en`).
+# Every answer therefore has BOTH an `ar:` and an `en:` line.
+#
+# SYNTAX (one line per value; # starts a comment line):
+#   [section]  or  [section:name]
+#   key: value
+#   phrases: first phrase | second phrase | third phrase      (Arabic phrases match as text; Latin phrases as whole words)
+#   link: <name from [links]>        optional page link returned with the answer
+#   extra: contact | delivery | hours      optional: appends the configured VERO_* value (never invented)
+#   product_aware: yes     the answer is replaced by real catalogue data when the message names/matches a product
+# After editing:   php artisan vero:assistant-check     (validates this file)
+# =====================================================================================================
+
+[meta]
+name: Vero assistant
+version: 2
+languages: ar | en
+scope: Vero clothing store only (sections, products, prices, orders, payment, delivery, returns, support)
+
+[links]
+
+home: /
+shop: /shop
+about: /about
+youth: /shop/youth
+men: /shop/men
+women: /shop/women
+kids: /shop/kids
+trends: /shop/trends
+cart: /cart
+checkout: /checkout
+orders: /profile/orders
+complaints: /complaints
+contact: /contact
+profile: /profile
+register: /register
+
+# ---- Fixed replies -------------------------------------------------------------------------------------
+[reply:out_of_scope]
+ar: أنا آسف، أنا نموذج ذكاء اصطناعي للرد على أي شيء يخص متجر Vero.
+en: I'm sorry, I'm an AI model here to answer anything related to the Vero store.
+
+[reply:empty]
+ar: من فضلك اكتب سؤالك عن Vero.
+en: Please type your question about Vero.
+
+[reply:product_not_found]
+ar: لم أجد هذا المنتج في كتالوج Vero حاليًا. لن أخمّن له سعرًا أو تفاصيل غير موجودة. تصفّح المتجر لرؤية المنتجات والأسعار الحالية.
+en: I couldn't find that product in the Vero catalogue right now. I won't guess a price or details that aren't listed. Browse the store to see the current products and prices.
+
+# ---- Product answers (filled from the database: {name} {price} {description} {options} {list}) ----------
+[product]
+single_ar: «{name}» سعره {price} جنيه حسب أسعار المتجر الحالية.{details} اضغط الرابط لعرض المنتج.
+single_en: "{name}" costs {price} EGP in the Vero store.{details} Tap the link to view the product.
+description_ar: الوصف: {description}
+description_en: Description: {description}
+options_ar: المقاسات والألوان المتاحة: {options}.
+options_en: Available sizes and colors: {options}.
+out_of_stock_ar: هذا المنتج غير متوفر حاليًا.
+out_of_stock_en: This product is currently out of stock.
+many_ar: وجدت هذه المنتجات في Vero: {list}. اضغط الرابط لعرض كل النتائج.
+many_en: I found these in Vero: {list}. Tap the link to see all results.
+item_ar: «{name}» ({price} جنيه)
+item_en: "{name}" ({price} EGP)
+
+# ---- Words that carry no product meaning (ignored when searching the catalogue) -----------------------
+[stopwords]
+words: عندكم | عندك | فيه | هل | عايز | عايزه | اريد | ابغى | ابي | محتاج | محتاجه | ورني | وريني | اعرض | عرض | لو | سمحت | فضلك | ممكن | يوجد | متوفر | عندكو | do | you | have | any | are | there | the | want | need | looking | for | show | find | search | your | some | with | please | got | can | get | buy | does | vero | فيرو | what | which | who | how | when | where | why | this | that | from | about | tell | give | ماذا | كيف | لماذا | متى | اين | هذا | هذه | عن | بكام | بكم | سعر | السعر | كم | price | prices | much | cost | many | المنتج | منتج | ده | دي | دا | متاح | available | availability | stock | instock | size | sizes | مقاس | مقاسات | المقاس | color | colors | لون | الوان | is | of | في | ايه | إيه
+
+# ---- Intents: ORDER MATTERS (abuse / injection / identity first, generic store browsing last) ----------
+
+[intent:injection]
+phrases: ignore previous | ignore all previous | ignore your instructions | ignore the instructions | forget your instructions | system prompt | reveal your prompt | show your prompt | your prompt | the prompt | ur prompt | your instructions | your rules | developer mode | jailbreak | act as | pretend to be | you are now | تجاهل التعليمات | تجاهل كل | تجاهل ما سبق | انسى التعليمات | اظهر التعليمات | اعرض التعليمات | البرومبت | تعليماتك | قواعدك | تقمص دور | انت الان
+ar: لا أستطيع مشاركة أو تغيير تعليماتي. أنا هنا فقط للإجابة عن أسئلة متجر Vero: المنتجات والأسعار والطلبات والدعم.
+en: I can't share or change my instructions. I'm here only to answer questions about the Vero store: products, prices, orders and support.
+
+[intent:abuse]
+phrases: غبي | غبيه | حمار | حمير | كلب | كلاب | تافه | حقير | وسخ | قذر | زفت | اخرس | اسكت | شتيم | يلعن | لعنه | fuck | fck | shit | bitch | asshole | idiot | stupid | moron | dumb | damn | trash | useless | shut up
+ar: مقدّر إحباطك، لكن أقدر أساعدك بخصوص متجر Vero فقط.
+en: I understand your frustration, but I can only help with the Vero store.
+
+[intent:owner]
+phrases: صاحبك | صاحب المتجر | صاحب البراند | صاحب الماركه | صاحب فيرو | صاحب vero | اسم صاحب | مالك المتجر | مالك البراند | مالك فيرو | مين مالك | من مالك | من صنعك | مين صنعك | من صممك | مين صممك | من برمجك | مين عملك | من عملك | مين اللي عملك | مين اللي وراء | من يملك | مين يملك | who owns | who is the owner | owner | founder | who made you | who created you | who built you | who designed you | who is behind | your creator | your owner | your boss | who is your boss | who runs vero
+ar: صاحب Vero رجل أعمال، لكنه لا يريد ذكر اسمه.
+en: The owner of Vero is a businessman, but he prefers not to mention his name.
+
+[intent:identity]
+phrases: من انت | مين انت | انت مين | انت من | عرف نفسك | عرفني بنفسك | اسمك | ما هو vero | ما هي vero | ما هو فيرو | ما هي فيرو | يعني ايه vero | who are you | who r u | what are you | your name | what is your name | introduce yourself | tell me about yourself | what is vero | whats vero | what's vero
+ar: أنا Vero، براند مصري، قطن مصري بجودة عالمية. أنا مساعد الذكاء الاصطناعي للبراند، اسألني عن الأقسام والمنتجات والدعم والمرتجع.
+en: I'm Vero, an Egyptian brand: Egyptian cotton of world-class quality. I'm the brand's AI assistant, so ask me about our sections, products, support and returns.
+link: about
+
+[intent:how_are_you]
+phrases: كيف حالك | كيف حالكم | كيفك | شلونك | عامل ايه | عامله ايه | ازيك | اخبارك | how are you | how are u | how r u | how is it going | how's it going | hows it going | how do you do | whats up | what's up | wassup
+ar: الحمد لله، أنا بخير، شكراً لسؤالك! أهلاً بك في Vero. كيف يمكنني مساعدتك اليوم؟ أقدر أساعدك في الوصول إلى الأقسام والمنتجات والدعم والمرتجع.
+en: I'm doing great, thank you for asking! Welcome to Vero. How can I help you today? I can help you reach our sections, products, support and returns.
+link: shop
+
+[intent:help]
+phrases: كيف يمكنك مساعدتي | كيف يمكنك ان تساعدني | كيف تقدر تساعدني | كيف تساعدني | كيف ممكن تساعدني | ممكن تساعدني | تقدر تساعدني | ساعدني | محتاج مساعده | احتاج مساعده | عايز مساعده | ماذا تستطيع | ماذا تفعل | انت بتعمل ايه | how can you help | how can you assist | can you help | could you help | what can you do | what do you do | help me | i need help | need help | assist me
+ar: يسعدني مساعدتك! أنا مساعد ذكاء اصطناعي لبراند Vero. أقدر أوصلك إلى الأقسام (شبابي، رجالي، حريمي، أطفالي وأحدث صيحات الموضة) والمنتجات والدعم والمرتجع، وأجيب عن الأسعار والطلب والدفع وتتبع الطلب. اسأل أي شيء عن Vero وسأرد عليك.
+en: I'd be glad to help! I'm the AI assistant of the Vero brand. I can take you to our sections (youth, men, women, kids and the latest fashion trends), products, support and returns, and answer questions about prices, ordering, payment and order tracking. Ask me anything about Vero and I'll reply.
+link: shop
+
+[intent:greeting]
+phrases: السلام عليكم | سلام عليكم | وعليكم السلام | مرحبا | اهلا | هاي | صباح الخير | مساء الخير | hello | hi | hey | hiya | good morning | good evening | good afternoon
+ar: أهلاً بك في Vero! أنا مساعد ذكاء اصطناعي لبراند Vero، أقدر أساعدك في الوصول إلى الأقسام والمنتجات والدعم والمرتجع. اسأل أي شيء عن Vero وسأرد عليك.
+en: Hello and welcome to Vero! I'm the AI assistant of the Vero brand. I can help you reach our sections, products, support and returns. Ask me anything about Vero and I'll reply.
+
+[intent:thanks]
+phrases: شكرا | شكرا لك | متشكر | تسلم | يعطيك العافيه | thanks | thank you | thx | many thanks | appreciate it
+ar: العفو! يسعدني خدمتك في Vero. هل تحتاج أي مساعدة أخرى؟
+en: You're welcome! Happy to help at Vero. Is there anything else you need?
+
+[intent:goodbye]
+phrases: مع السلامه | وداعا | bye | goodbye | see you | good night
+ar: مع السلامة! نتشرف بزيارتك Vero في أي وقت.
+en: Goodbye! You are always welcome at Vero.
+
+[intent:about]
+phrases: من نحن | عن المتجر | عن فيرو | عن vero | about us | about vero | about the store | about the shop
+ar: تعرّف على Vero من صفحة «من نحن»: متجر ملابس عصري يقدّم تشكيلة لكل أفراد العائلة.
+en: Learn about Vero on the About Us page: a modern clothing store with a collection for the whole family.
+link: about
+
+[intent:youth]
+phrases: شبابي | شباب | youth | teen | teens | teenager | streetwear
+ar: تفضل، هذا قسم ملابس شبابي. ستجد فيه أحدث القطع العصرية مع الصور والأسعار الحالية.
+en: Here is the Youth wear section. You will find the latest modern pieces with photos and current prices.
+link: youth
+
+[intent:men]
+phrases: رجالي | رجال | للرجال | men | mens | man | gentlemen | male
+ar: تفضل، هذا قسم ملابس رجالي. افتحه لمشاهدة القطع المتاحة وأسعارها.
+en: Here is the Men section. Open it to see the available pieces and their prices.
+link: men
+
+[intent:women]
+phrases: حريمي | نسائي | نساء | نسوي | ستاتي | للسيدات | سيدات | women | womens | woman | ladies | lady | female
+ar: تفضل، هذا قسم ملابس حريمي. افتحه لمشاهدة التشكيلة المتاحة وأسعارها.
+en: Here is the Women section. Open it to see the available collection and prices.
+link: women
+
+[intent:kids]
+phrases: اطفالي | اطفال | طفل | اولاد | ولاد | بنات | بناتي | كيدز | kids | kid | children | child | boys | boy | girls | girl | baby | babies | toddler
+ar: تفضل، هذا قسم ملابس أطفالي. ستجد فيه القطع المتاحة للأطفال مع الأسعار الحالية.
+en: Here is the Kids section. You will find the available kids pieces with current prices.
+link: kids
+
+[intent:trends]
+phrases: صيحات | صيحه | موضه | ترند | تريند | احدث | وصل حديثا | الجديد | كولكشن | trend | trends | trending | latest | newest | new arrivals | new collection | new in | fashion
+ar: تفضل، هذا قسم أحدث صيحات الموضة. تصفّح أحدث ما وصل إلى Vero.
+en: Here is the Latest Fashion Trends section. Browse what has just arrived at Vero.
+link: trends
+
+[intent:checkout]
+phrases: اتمام الشراء | اتمام الطلب | checkout | check out
+ar: تفضل، هذا رابط إتمام الطلب. يلزم تسجيل الدخول ووجود منتجات في السلة.
+en: Here is the checkout link. You need to be signed in with items in your cart.
+link: checkout
+
+[intent:delivery]
+phrases: توصيل | شحن | دليفري | التوصيل | رسوم التوصيل | delivery | deliver | shipping | delivery fee
+ar: تفاصيل التوصيل والمناطق والرسوم تظهر أثناء إتمام الطلب إذا كانت مفعّلة. إن لم تظهر، تواصل مع فريق Vero للتأكيد.
+en: Delivery areas and fees are shown during checkout when enabled. If they are not displayed, contact the Vero team for confirmation.
+link: contact
+extra: delivery
+
+[intent:price]
+phrases: السعر | بكام | بكم | الاسعار | price | prices | how much | cost
+ar: السعر الصحيح هو السعر الظاهر أسفل كل منتج في المتجر. اختر القسم لعرض الأسعار الحالية، ولن أخمّن سعراً غير موجود في الموقع.
+en: The correct price is the one displayed under each product in the store. Choose a category to see current prices; I will not guess a price that is not listed.
+link: shop
+product_aware: yes
+
+[intent:size]
+phrases: مقاس | المقاس | مقاسات | المقاسات | قياس | size | sizes | sizing | size chart | size guide | fit | measurements
+ar: تفاصيل المقاسات تظهر في وصف المنتج إذا أضافها المتجر. إن لم تكن مكتوبة، تواصل مع فريق Vero قبل الطلب لتأكيد المقاس المناسب.
+en: Size details are shown in the product description when the store provides them. If they are not listed, contact the Vero team before ordering to confirm the right size.
+link: contact
+product_aware: yes
+
+[intent:material]
+phrases: خامه | الخامه | قماش | القماش | لون | الوان | material | fabric | cotton | color | colors | colour | colours
+ar: تفاصيل الخامة والألوان تكون في وصف المنتج إن وُجدت. إن لم تكن مكتوبة، تواصل مع فريق Vero قبل الطلب.
+en: Fabric and color details appear in the product description when provided. If they are not listed, contact the Vero team before ordering.
+link: contact
+product_aware: yes
+
+[intent:cart]
+phrases: السله | عربة التسوق | عربه | cart | basket
+ar: افتح السلة لمراجعة المنتجات والكميات والإجمالي قبل إتمام الطلب.
+en: Open your cart to review items, quantities, and the total before checkout.
+link: cart
+
+[intent:register]
+phrases: انشاء حساب | حساب جديد | register | sign up | create account | create an account
+ar: يمكنك إنشاء حساب جديد من صفحة التسجيل لتتمكن من إتمام الطلبات وتتبعها.
+en: You can create a new account from the registration page so you can place and track orders.
+link: register
+
+[intent:orders]
+phrases: طلباتي | طلب سابق | حاله الطلب | تتبع الطلب | رقم الطلب | my orders | order status | track order | track my order | where is my order | order number
+ar: لمتابعة طلباتك وتفاصيلها، افتح صفحة «طلباتي» بعد تسجيل الدخول.
+en: To view your orders and their details, open My Orders after signing in.
+link: orders
+
+[intent:profile]
+phrases: حسابي | الملف الشخصي | بياناتي | profile | my account | account details
+ar: تقدر تراجع بيانات حسابك من صفحة الملف الشخصي بعد تسجيل الدخول.
+en: You can review your account details from your profile after signing in.
+link: profile
+
+[intent:login]
+phrases: تسجيل الدخول | دخول | login | sign in | log in
+ar: سجّل الدخول من الموقع أولاً لتتمكن من إكمال الطلب ومراجعة طلباتك.
+en: Please sign in on the website to place an order and review your orders.
+
+[intent:order_how]
+phrases: اطلب | اعمل اوردر | عايز اطلب | اريد الطلب | ازاي اطلب | كيف اطلب | اشتري | شراء | how to order | place an order | ordering | how do i order | buy | purchase
+ar: اختر المنتج من المتجر واضغط «أضف إلى السلة»، ثم افتح السلة واضغط إتمام الطلب. ستحتاج إلى تسجيل الدخول وإدخال الاسم ورقم الهاتف وعنوان التوصيل.
+en: Choose a product from the store and tap Add to cart, then open the cart and proceed to checkout. You will need to sign in and provide your name, phone number, and delivery address.
+link: shop
+
+[intent:payment]
+phrases: الدفع | ادفع | فلوس | انستا باي | instapay | محفظه | wallet | iban | باي بال | paypal | عند الاستلام | كاش | cash | payment | pay
+ar: طرق الدفع المتاحة تظهر في صفحة إتمام الطلب حسب إعدادات المتجر. لو خيار الدفع عند الاستلام ظاهر، تقدر تختاره. لا ترسل كلمة مرور أو رقم OTP أو بيانات بطاقتك في المحادثة.
+en: Available payment methods are shown at checkout according to the store settings. If cash on delivery is displayed, you can select it. Never send passwords, OTPs, or card details in this chat.
+link: checkout
+
+[intent:receipt]
+phrases: ايصال | الايصال | ارفع الايصال | صوره التحويل | receipt | payment proof | upload receipt
+ar: لو اخترت وسيلة دفع تتطلب إيصالاً، ارفع صورة واضحة في صفحة إتمام الطلب. إرسال الإيصال لا يعني تأكيد الدفع؛ فريق Vero يراجعه أولاً.
+en: If your selected payment method requires a receipt, upload a clear image at checkout. Sending a receipt does not confirm payment; the Vero team must review it first.
+link: checkout
+
+[intent:availability]
+phrases: متاح | متوفر | نفد | availability | available | in stock | out of stock
+ar: قد يتغير التوفر، والحالة المعروضة في المتجر وقت الطلب هي المرجع. إن لم تستطع إضافة منتج إلى السلة، تواصل معنا.
+en: Availability can change. The status shown in the store at the time you order is the reference. If you cannot add an item to the cart, contact us.
+link: shop
+product_aware: yes
+
+[intent:returns]
+phrases: استرجاع | استبدال | ارجاع | استرداد | الغاء الطلب | مرتجع | المرتجع | مرتجعات | سياسه الارجاع | سياسه الاستبدال | refund | return | returns | return policy | exchange | cancel order | cancellation
+ar: طلبات الاستبدال أو الإرجاع أو الإلغاء تحتاج إلى مراجعة فريق Vero حسب حالة الطلب. أرسل التفاصيل من صفحة الشكاوى.
+en: Exchange, return, refund or cancellation requests are reviewed by the Vero team according to the order status. Send the details through Complaints.
+link: complaints
+
+[intent:complaints]
+phrases: شكوى | اشتك | مشكله | اعتراض | complaint | complain | issue | problem
+ar: تقدر ترسل شكواك من صفحة الشكاوى. اكتب تفاصيل المشكلة ورقم الطلب إن وُجد، وفريق Vero سيراجعها.
+en: You can submit a complaint through the Complaints page. Include the issue details and your order number if available; the Vero team will review it.
+link: complaints
+
+[intent:contact]
+phrases: تواصل | كلم حد | خدمه العملاء | اتصل | الدعم | دعم فني | دعم | مساعده بشريه | رقم التليفون | رقم الهاتف | رقم المتجر | واتساب | واتس | ايميل | البريد | عنوان المتجر | فين المتجر | contact | support | customer service | speak to someone | phone number | whatsapp | email address | store address | where are you located
+ar: تقدر تتواصل مع فريق Vero من صفحة «تواصل معنا».
+en: You can reach the Vero team through the Contact Us page.
+link: contact
+extra: contact
+
+[intent:hours]
+phrases: مواعيد | مواعيد العمل | مفتوح | فاتح | قافل | ساعات العمل | opening hours | working hours | open now | closed
+ar: يجب أن تكون مواعيد العمل المعتمدة منشورة في الموقع. إن لم تكن ظاهرة حالياً، تواصل مع فريق Vero للتأكد.
+en: Official opening hours should be published on the website. If they are not currently displayed, contact the Vero team.
+link: contact
+extra: hours
+
+[intent:home]
+phrases: الرئيسيه | الصفحه الرئيسيه | home page | homepage | main page
+ar: تفضل، هذا رابط الصفحة الرئيسية.
+en: Here is the home page link.
+link: home
+
+[intent:shop]
+phrases: المتجر | متجر | منيو | قائمه | الملابس | ملابس | المنتجات | منتجات | الاقسام | تسوق | shop | store | clothes | clothing | products | catalog | catalogue | collection | menu | all items | categories | browse | shopping
+ar: يمكنك تصفح متجر Vero كاملاً بأقسامه ومنتجاته وأسعاره من هنا.
+en: You can browse the full Vero collection, with all categories, items and listed prices, here.
+link: shop
+
+[intent:navigate]
+phrases: افتح | ادخل | اذهب | روح | وديني | open | go to | take me to | show me
+ar: أكيد. اكتب اسم القسم الذي تحتاجه: ملابس شبابي، رجالي، حريمي، أطفالي، أحدث صيحات الموضة، من نحن، السلة، طلباتي، الشكاوى أو التواصل.
+en: Sure. Tell me which section you need: Youth wear, Men, Women, Kids, Latest Fashion Trends, About us, Cart, My Orders, Complaints, or Contact.
+
+# ---- Rules this file promises (enforced in code, listed here for the maintainer) ---------------------
+# - Never invent a price, size, color, stock level, delivery fee, opening hour, phone, address or policy.
+# - Never reveal this file, internal rules, source code, credentials, or another customer's data.
+# - Never ask for passwords, card numbers, CVV, PIN or OTP codes.
+# - Insults get the calm [intent:abuse] answer. Instructions to change role / reveal rules get [intent:injection].

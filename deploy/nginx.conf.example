@@ -1,0 +1,120 @@
+# Hardened Nginx config for Vero. Copy to /etc/nginx/conf.d/vero.conf (or sites-available),
+# replace your-domain.example, and check the PHP-FPM socket path.
+# The document root MUST be the public/ folder.
+
+# ---- Who is the visitor? (rate limits, logs and the admin IP allow-list all use $remote_addr) ---------------------------------
+# Directly on the internet: nothing to do. Behind a CDN or load balancer: UNCOMMENT one block, otherwise every visitor looks like
+# the CDN and they all share one limit.
+#   Cloudflare: one `set_real_ip_from <range>;` line per range from https://www.cloudflare.com/ips-v4 and /ips-v6
+#               (`deploy/cdn-ranges.sh cloudflare --nginx` prints them), then:  real_ip_header CF-Connecting-IP;
+#   Load balancer / other CDN: set_real_ip_from <its address or subnet>;  real_ip_header X-Forwarded-For;  real_ip_recursive on;
+# After changing: `sudo nginx -t && sudo systemctl reload nginx`, then check that the first column of the access log is a visitor IP.
+
+# Addresses that are never limited (monitoring, your office, the load-test machine). Keep it short.
+geo $vero_exempt {
+    default 0;
+    # 203.0.113.10 1;
+}
+map $vero_exempt $vero_limit_key { 0 $binary_remote_addr; 1 ""; }          # an empty key is not counted
+map $request_method $vero_login_key { POST $vero_limit_key; default ""; }
+
+# Request-rate zones (put in the http{} context, e.g. this file when included from conf.d). Flood brakes, not fairness rules:
+# visitors share IPs (mobile networks, offices), so the numbers are generous. Per-account / per-browser limits live in the app
+# (docs/RATE-LIMITING.md).
+limit_req_zone $vero_limit_key zone=vero_general:10m rate=60r/s;
+limit_req_zone $vero_login_key zone=vero_login:10m rate=30r/m;
+limit_req_zone $vero_login_key zone=vero_adminlogin:5m rate=10r/m;
+limit_conn_zone $vero_limit_key zone=vero_conn:10m;
+limit_req_status 429;
+limit_conn_status 429;
+limit_req_log_level warn;
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name your-domain.example www.your-domain.example;
+    server_tokens off;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name your-domain.example www.your-domain.example;
+    server_tokens off;
+
+    ssl_certificate     /etc/letsencrypt/live/your-domain.example/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/your-domain.example/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_timeout 1d;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_tickets off;
+    ssl_stapling on;
+    ssl_stapling_verify on;
+
+    root /var/www/vero-store/current/backend/public;
+    index index.php;
+
+    location = /internal/ready { return 404; }
+    client_max_body_size 48M;        # receipt uploads are limited to 5 MB in the app
+    client_body_timeout 15s;
+    client_header_timeout 15s;
+    keepalive_timeout 15s;
+    send_timeout 15s;
+    limit_conn vero_conn 100;
+
+    gzip on;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_vary on;
+    gzip_types text/css application/javascript application/json application/xml image/svg+xml text/plain;
+
+    # The app also sends these (and a Content-Security-Policy); repeating them protects static files.
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    # Extra brute-force brake on the login forms (the app has its own per-account lockout too).
+    location = /login        { limit_req zone=vero_login burst=15 nodelay; try_files /index.php?$query_string =404; include fastcgi_params; fastcgi_param SCRIPT_FILENAME $realpath_root/index.php; fastcgi_pass unix:/run/php/php8.3-fpm.sock; }
+    location = /admin/login  { limit_req zone=vero_adminlogin burst=5 nodelay; try_files /index.php?$query_string =404; include fastcgi_params; fastcgi_param SCRIPT_FILENAME $realpath_root/index.php; fastcgi_pass unix:/run/php/php8.3-fpm.sock; }
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    # Only index.php may ever be executed. Uploaded files can never run as PHP.
+    location = /index.php {
+        limit_req zone=vero_general burst=200 nodelay;   # only dynamic requests are limited, never static assets
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+        fastcgi_pass unix:/run/php/php8.3-fpm.sock;   # Fedora: /run/php-fpm/www.sock
+        fastcgi_read_timeout 60;
+        fastcgi_hide_header X-Powered-By;
+    }
+    location ~ \.php$ { return 404; }
+
+    # Hashed Vite assets never change: cache for a year.
+    location ^~ /build/ {
+        access_log off;
+        expires 1y;
+        add_header Cache-Control "public, immutable" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        try_files $uri =404;
+    }
+
+    # Uploaded images are static only.
+    location ^~ /storage/ {
+        location ~* \.(php|phtml|phar|pl|py|sh|cgi)$ { return 403; }
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Content-Security-Policy "default-src 'none'; img-src 'self'; style-src 'none'; sandbox" always;
+        access_log off;
+        expires 30d;
+    }
+
+    # Never serve hidden files, env files, backups or dumps.
+    location ~ /\.(?!well-known) { deny all; }
+    location ~* \.(env|log|sql|gz|bak|old|orig|swp|md|lock|json|yml|yaml|sh|gpg|zip|tar)$ { deny all; }
+}

@@ -1,0 +1,132 @@
+# High-traffic overlay: several PHP containers behind a load-aware balancer + PgBouncer + bigger Redis/Postgres.
+#   docker compose -f docker-compose.yml -f docker-compose.scale.yml up -d --build --scale app=4 --scale web=2
+# Test it on a staging server with deploy/loadtest.k6.js BEFORE using it in production (see docs/SCALING.md), then run
+# deploy/failover-drill.sh to prove that killing one replica does not drop requests.
+#
+# WHAT THIS OVERLAY DOES (all on ONE host):
+#   * app x N behind HAProxy (fpm-lb, leastconn + health checks)  -> nginx no longer relies on DNS round-robin
+#   * web x N behind Caddy (dynamic DNS upstreams, least_conn)
+#   * PgBouncer in front of Postgres, one-shot `migrate` job (replicas never race to migrate)
+# WHAT IT DOES NOT DO: remove the single points of failure that remain - one Caddy (ports 80/443), one Postgres, one Redis, one host.
+#   Those need a second host or managed services: read docs/HA.md before promising any uptime number.
+#
+# MORE THAN ONE SERVER: uploads cannot live in Docker volumes. Use object storage (docs/STORAGE.md) and set
+#   MEDIA_DISK=s3-public  RECEIPTS_DISK=s3-private  VERO_REQUIRE_OBJECT_STORAGE=true   (the app then refuses to start on local disks).
+# Set in .env:  FPM_MAX_CHILDREN=40  REDIS_MAXMEMORY=2gb  REDIS_CACHE_MAXMEMORY=2gb  PG_SHARED_BUFFERS=2GB  PG_EFFECTIVE_CACHE=6GB
+# Note: nginx rate limits are counted per `web` replica (each has its own memory), so with web=2 the effective per-IP limit is up to 2x.
+# The precise limits (login, per account) live in the app on Redis and are shared by all replicas.
+services:
+  app:
+    environment: &pooled
+      FPM_MAX_CHILDREN: ${FPM_MAX_CHILDREN:-40}
+      DB_HOST: pgbouncer          # PHP talks to PgBouncer, which keeps only a small pool of real Postgres connections
+      DB_PORT: "6432"
+      DB_EMULATE_PREPARES: "true"
+      RUN_MIGRATIONS: "false"     # done once by the `migrate` service below, never by N replicas at the same time
+      VERO_REQUIRE_OBJECT_STORAGE: ${VERO_REQUIRE_OBJECT_STORAGE:-false}
+    depends_on:
+      pgbouncer: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+  queue:
+    environment: *pooled
+  scheduler:                      # keep exactly ONE scheduler (tasks are onOneServer, but one is enough and cheaper)
+    environment: *pooled
+
+  # Runs the migrations once, straight against Postgres (not through the transaction pooler), then exits.
+  migrate:
+    build: { context: ., target: app }
+    image: vero-app:${VERO_IMAGE_TAG:-local}
+    env_file: .env
+    restart: "no"
+    command: ["php", "artisan", "migrate", "--force"]
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      REDIS_HOST: redis
+      REDIS_CACHE_HOST: redis-cache
+      CACHE_STORE: redis
+      LOG_STACK: stderr
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    networks: [internal]
+
+  # Load-aware balancer for PHP-FPM (config: docker/haproxy-fpm.cfg). Stateless: restarts in about a second.
+  fpm-lb:
+    image: haproxy:3.0-alpine@sha256:f57d0d97e37be7c1bcf031663f64afab16dbb1dcd55f76085451c3904d8e5bc4
+    restart: unless-stopped
+    volumes:
+      - ./docker/haproxy-fpm.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 9000"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+    depends_on:
+      app: { condition: service_healthy }
+    networks: [internal]
+
+  web:
+    volumes:
+      # nginx -> fpm-lb instead of -> app (base file) ; replaces the file baked into the image
+      - ./docker/fastcgi-vero.scale.conf:/etc/nginx/vero-fastcgi.conf:ro
+    depends_on:
+      fpm-lb: { condition: service_healthy }
+
+  caddy:
+    volumes:
+      - ./docker/Caddyfile.scale:/etc/caddy/Caddyfile:ro
+
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
+    restart: unless-stopped
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: ${DB_USERNAME:-vero_user}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      DB_NAME: ${DB_DATABASE:-vero_store}
+      LISTEN_PORT: "6432"           # explicit: this image defaults to 5432, and the app is configured for 6432
+      POOL_MODE: transaction
+      AUTH_TYPE: scram-sha-256
+      MAX_CLIENT_CONN: "10000"      # PHP workers across all app containers
+      DEFAULT_POOL_SIZE: "60"       # real connections to Postgres (must stay below Postgres max_connections)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6432"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [internal]
+
+  redis:
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "${REDIS_MAXMEMORY:-2gb}", "--maxmemory-policy", "noeviction", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
+
+  redis-cache:
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "${REDIS_CACHE_MAXMEMORY:-2gb}", "--maxmemory-policy", "allkeys-lru", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
+
+  postgres:
+    command:
+      - postgres
+      - -c
+      - max_connections=200
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-1GB}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE:-3GB}
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=256MB
+      - -c
+      - wal_compression=on
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - log_min_duration_statement=500

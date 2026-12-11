@@ -1,0 +1,28 @@
+name: Generate lock files
+# Run once (Actions tab -> "Generate lock files" -> Run workflow). It creates composer.lock and
+# package-lock.json and commits them to the branch you ran it on. Afterwards CI, Docker and deploy use them.
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  locks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with: { php-version: '8.3', extensions: 'mbstring,pgsql,xml,curl,zip,bcmath,intl,gd', tools: composer, coverage: none }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: composer update --no-install --no-scripts --no-interaction
+        working-directory: backend
+      - run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+        working-directory: frontend
+      - name: Commit lock files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add backend/composer.lock frontend/package-lock.json
+          git diff --cached --quiet && { echo "Lock files already up to date"; exit 0; }
+          git commit -m "chore: add composer.lock and package-lock.json"
+          git push

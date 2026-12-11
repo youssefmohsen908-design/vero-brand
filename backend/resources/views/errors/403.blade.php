@@ -1,0 +1,5 @@
+@extends('errors.layout')
+@section('code', '403')
+@section('title_ar', 'غير مسموح')
+@section('text_ar', 'ليست لديك صلاحية للوصول إلى هذه الصفحة.')
+@section('text_en', 'You do not have permission to open this page.')

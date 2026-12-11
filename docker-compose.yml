@@ -1,0 +1,149 @@
+# Vero store - production stack:  caddy (HTTPS) -> web (nginx) -> app (php-fpm)  +  queue + scheduler + postgres + redis
+#
+#   1. cp .env.example .env        and fill in APP_KEY, APP_URL, DOMAIN, DB_PASSWORD, REDIS_PASSWORD, MAIL_*
+#   2. docker compose up -d --build
+#   3. docker compose exec app php artisan vero:create-admin 01000000000 --email=you@example.com
+#
+# HIGH AVAILABILITY: this file is ONE host with ONE of each stateful service. It restarts crashed containers but does not survive
+# the loss of the host, Postgres or Redis. What is and is not redundant, and how to fix it: docs/HA.md. Scaling overlay: docker-compose.scale.yml.
+#
+# Only Caddy publishes ports (80/443). Database and Redis are never reachable from outside.
+name: vero
+
+x-app: &app
+  build: { context: ., target: app }
+  image: vero-app:${VERO_IMAGE_TAG:-local}
+  env_file: .env
+  restart: unless-stopped
+  environment: &app-env
+    APP_ENV: production
+    APP_DEBUG: "false"
+    DB_CONNECTION: pgsql
+    DB_HOST: postgres
+    DB_PORT: "5432"
+    REDIS_HOST: redis                # sessions + queue + locks + rate-limit counters: must never lose data (noeviction)
+    REDIS_CACHE_HOST: redis-cache    # disposable catalogue cache only: evicts old keys when full (allkeys-lru), so a full cache can never break the site
+    CACHE_STORE: redis
+    CACHE_LIMITER_STORE: redis_state # rate-limit / login-lockout counters stay on the non-evicting Redis
+    SESSION_DRIVER: redis
+    QUEUE_CONNECTION: redis
+    LOG_STACK: stderr
+    TRUSTED_PROXIES: "*"            # safe here: only nginx talks to the app, and nginx has already resolved the visitor IP (X-Forwarded-For is not used)
+  volumes:
+    - storage_public:/var/www/html/storage/app/public
+    - storage_private:/var/www/html/storage/app/private
+  networks: [internal]
+
+services:
+  app:
+    <<: *app
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      redis-cache: { condition: service_healthy }
+
+  queue:
+    <<: *app
+    command: ["php", "artisan", "queue:work", "--tries=3", "--backoff=30", "--max-time=3600", "--sleep=3"]
+    stop_grace_period: 60s
+    healthcheck: { test: ["CMD-SHELL", "pgrep -f 'artisan queue:work' >/dev/null"], interval: 30s, timeout: 5s, retries: 3 }
+    depends_on:
+      app: { condition: service_healthy }
+
+  scheduler:
+    <<: *app
+    command: ["php", "artisan", "schedule:work"]
+    healthcheck: { test: ["CMD-SHELL", "pgrep -f 'artisan schedule:work' >/dev/null"], interval: 30s, timeout: 5s, retries: 3 }
+    depends_on:
+      app: { condition: service_healthy }
+
+  web:
+    build: { context: ., target: web }
+    image: vero-web:${VERO_IMAGE_TAG:-local}
+    restart: unless-stopped
+    volumes:
+      - storage_public:/var/www/html/storage/app/public:ro
+      - ./docker/rate-limit-allowlist.conf:/etc/nginx/vero-allowlist.conf:ro     # edit + `docker compose exec web nginx -s reload`
+    depends_on:
+      app: { condition: service_healthy }
+    networks: [internal]
+
+  caddy:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+      CDN_TRUSTED_PROXIES: ${CDN_TRUSTED_PROXIES:-192.0.2.0/24}     # CDN / load balancer ranges (docs/RATE-LIMITING.md); default = trust nobody
+      CLIENT_IP_HEADERS: ${CLIENT_IP_HEADERS:-X-Forwarded-For}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:2019/config/ >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    depends_on: [web]
+    networks: [internal]
+
+  postgres:
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-vero_store}
+      POSTGRES_USER: ${DB_USERNAME:-vero_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    command: ["postgres", "-c", "max_connections=200", "-c", "shared_buffers=256MB", "-c", "effective_cache_size=768MB", "-c", "log_min_duration_statement=500"]
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [internal]
+
+  # Redis #1 - STATE: sessions, queue, locks, rate-limit counters. noeviction on purpose (evicting a session or a queued job = lost
+  # login / lost order e-mail), so it must be sized with headroom and watched: alert at 70% of REDIS_MAXMEMORY (docs/HA.md).
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "${REDIS_MAXMEMORY:-1gb}", "--maxmemory-policy", "noeviction", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    networks: [internal]
+
+  # Redis #2 - CACHE: catalogue pages only. Safe to lose at any time (rebuilt from Postgres), so no persistence and LRU eviction:
+  # when it fills up it just forgets the oldest entries instead of failing writes.
+  redis-cache:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "${REDIS_CACHE_MAXMEMORY:-512mb}", "--maxmemory-policy", "allkeys-lru", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    networks: [internal]
+
+volumes:
+  postgres_data:
+  redis_data:
+  storage_public:
+  storage_private:
+  caddy_data:
+  caddy_config:
+
+networks:
+  internal:

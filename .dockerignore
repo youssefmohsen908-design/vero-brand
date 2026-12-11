@@ -1,0 +1,27 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+**/node_modules
+**/vendor
+backend/public/build
+backend/public/hot
+backend/public/storage
+backend/storage/logs/*
+backend/storage/framework/cache/data/*
+backend/storage/framework/sessions/*
+backend/storage/framework/views/*
+backend/storage/app/private/*
+backend/storage/app/public/*
+backend/bootstrap/cache/*.php
+# tests are not needed in the image (database/ IS needed: the Dockerfile copies it)
+tests
+docs
+deploy
+.phpunit.cache
+*.sqlite
+*.log
+*.dump
+*.gpg
+*.pem

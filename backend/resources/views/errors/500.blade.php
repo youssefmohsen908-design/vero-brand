@@ -1,0 +1,5 @@
+@extends('errors.layout')
+@section('code', '500')
+@section('title_ar', 'حدث خطأ')
+@section('text_ar', 'حدث خطأ غير متوقع من جانبنا. حاول مرة أخرى بعد قليل.')
+@section('text_en', 'Something went wrong on our side. Please try again shortly.')

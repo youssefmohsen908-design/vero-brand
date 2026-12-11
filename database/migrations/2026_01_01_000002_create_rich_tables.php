@@ -1,0 +1,10 @@
+<?php
+use Illuminate\Database\Migrations\Migration;use Illuminate\Database\Schema\Blueprint;use Illuminate\Support\Facades\Schema;
+return new class extends Migration {public function up():void{
+ Schema::create('categories',function(Blueprint $t){$t->id();$t->string('name');$t->string('slug')->unique();$t->text('description')->nullable();$t->unsignedInteger('sort_order')->default(0);$t->boolean('is_active')->default(true);$t->timestamps();});
+ Schema::create('products',function(Blueprint $t){$t->id();$t->foreignId('category_id')->constrained()->cascadeOnDelete();$t->string('name');$t->text('description')->nullable();$t->decimal('price',10,2);$t->string('image_path')->nullable();$t->boolean('is_available')->default(true);$t->timestamps();});
+ Schema::create('banners',function(Blueprint $t){$t->id();$t->string('title');$t->string('subtitle')->nullable();$t->string('image_path');$t->string('link_url')->nullable();$t->unsignedInteger('sort_order')->default(0);$t->boolean('is_active')->default(true);$t->timestamps();});
+ Schema::create('orders',function(Blueprint $t){$t->id();$t->foreignId('user_id')->constrained()->cascadeOnDelete();$t->string('order_number')->unique();$t->string('customer_name');$t->string('phone',30);$t->string('address',500);$t->string('payment_method');$t->decimal('total',10,2);$t->string('status')->default('pending');$t->string('payment_status')->default('awaiting_review');$t->string('receipt_path')->nullable();$t->timestamps();});
+ Schema::create('order_items',function(Blueprint $t){$t->id();$t->foreignId('order_id')->constrained()->cascadeOnDelete();$t->foreignId('product_id')->nullable()->constrained()->nullOnDelete();$t->string('product_name');$t->decimal('unit_price',10,2);$t->unsignedInteger('quantity');$t->timestamps();});
+ Schema::create('complaints',function(Blueprint $t){$t->id();$t->foreignId('user_id')->constrained()->cascadeOnDelete();$t->string('subject');$t->text('message');$t->string('status')->default('open');$t->timestamps();});
+}public function down():void{foreach(['complaints','order_items','orders','banners','products','categories'] as $t)Schema::dropIfExists($t);}};

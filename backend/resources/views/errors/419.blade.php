@@ -1,0 +1,5 @@
+@extends('errors.layout')
+@section('code', '419')
+@section('title_ar', 'انتهت الجلسة')
+@section('text_ar', 'انتهت صلاحية الصفحة. أعد تحميلها وحاول مرة أخرى.')
+@section('text_en', 'Your session expired. Reload the page and try again.')

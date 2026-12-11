@@ -1,0 +1,40 @@
+# SCALE OVERLAY version of the Caddyfile (docker-compose.scale.yml mounts it): same as docker/Caddyfile, but Caddy finds every `web` replica
+# through Docker DNS (re-checked every 5 s, so `--scale web=2` works without a restart) and sends each request to the least busy one.
+# Public entry point: automatic HTTPS (Let's Encrypt) for DOMAIN, then forwards to the internal Nginx.
+# DOMAIN=localhost (default) gives a local self-signed certificate for testing.
+#
+# WHO IS THE VISITOR? (this decides every rate limit, the admin IP allow-list and the activity log)
+#   * Direct to this server (default): the visitor is the TCP peer. Nothing in X-Forwarded-For is believed.
+#   * Behind a CDN or load balancer: list ITS address ranges in CDN_TRUSTED_PROXIES and name the header that carries the visitor
+#     in CLIENT_IP_HEADERS, otherwise every visitor looks like the CDN and shares one limit. Cloudflare example:
+#       CDN_TRUSTED_PROXIES="<ranges from https://www.cloudflare.com/ips/>"   (deploy/cdn-ranges.sh prints them)
+#       CLIENT_IP_HEADERS=CF-Connecting-IP
+#     AWS ALB / other load balancer on a private network: CDN_TRUSTED_PROXIES="private_ranges"  CLIENT_IP_HEADERS=X-Forwarded-For
+#   The default range below is TEST-NET-1 (192.0.2.0/24, never routable) = "trust nobody".
+{
+	servers {
+		trusted_proxies static {$CDN_TRUSTED_PROXIES:192.0.2.0/24}
+		client_ip_headers {$CLIENT_IP_HEADERS:X-Forwarded-For}
+	}
+}
+
+{$DOMAIN:localhost} {
+	respond /internal/ready 404
+	encode zstd gzip
+	reverse_proxy {
+		dynamic a {
+			name web
+			port 80
+			refresh 5s
+			dial_timeout 2s
+			resolvers 127.0.0.11
+		}
+		lb_policy least_conn
+		lb_try_duration 5s          # if a replica is down, retry the request on another one for up to 5 s
+		lb_try_interval 250ms
+		fail_duration 10s           # passive health check: a replica that failed is skipped for 10 s
+		max_fails 2
+		# One trusted header with the resolved visitor; nginx reads only this one. Always overwritten, so a client cannot forge it.
+		header_up X-Vero-Client-IP {client_ip}
+	}
+}

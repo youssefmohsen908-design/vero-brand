@@ -1,0 +1,26 @@
+# Public entry point: automatic HTTPS (Let's Encrypt) for DOMAIN, then forwards to the internal Nginx.
+# DOMAIN=localhost (default) gives a local self-signed certificate for testing.
+#
+# WHO IS THE VISITOR? (this decides every rate limit, the admin IP allow-list and the activity log)
+#   * Direct to this server (default): the visitor is the TCP peer. Nothing in X-Forwarded-For is believed.
+#   * Behind a CDN or load balancer: list ITS address ranges in CDN_TRUSTED_PROXIES and name the header that carries the visitor
+#     in CLIENT_IP_HEADERS, otherwise every visitor looks like the CDN and shares one limit. Cloudflare example:
+#       CDN_TRUSTED_PROXIES="<ranges from https://www.cloudflare.com/ips/>"   (deploy/cdn-ranges.sh prints them)
+#       CLIENT_IP_HEADERS=CF-Connecting-IP
+#     AWS ALB / other load balancer on a private network: CDN_TRUSTED_PROXIES="private_ranges"  CLIENT_IP_HEADERS=X-Forwarded-For
+#   The default range below is TEST-NET-1 (192.0.2.0/24, never routable) = "trust nobody".
+{
+	servers {
+		trusted_proxies static {$CDN_TRUSTED_PROXIES:192.0.2.0/24}
+		client_ip_headers {$CLIENT_IP_HEADERS:X-Forwarded-For}
+	}
+}
+
+{$DOMAIN:localhost} {
+	respond /internal/ready 404
+	encode zstd gzip
+	reverse_proxy web:80 {
+		# One trusted header with the resolved visitor; nginx reads only this one. Always overwritten, so a client cannot forge it.
+		header_up X-Vero-Client-IP {client_ip}
+	}
+}
