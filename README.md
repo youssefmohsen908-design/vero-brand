@@ -1,72 +1,155 @@
-# Vero — متجر ملابس (Laravel)
+# Vero — Clothing Store (Laravel)
 
-متجر إلكتروني كامل بهوية **Vero** (أبيض وأسود) بواجهتين عربي/إنجليزي، وسلة وطلبات ودفع عند الاستلام/تحويل، ومساعد محلي، ولوحة إدارة بصلاحيات. الدخول (للعملاء والإدارة) بالاسم + رقم الهاتف + كلمة المرور.
+A complete e-commerce platform under the **Vero** brand, featuring a black-and-white identity, Arabic and English interfaces, shopping cart, order management, Cash on Delivery and bank transfer payments, a local assistant, and a role-based admin dashboard.
 
-| الطبقة | التقنية |
+Customer and administrator authentication uses a username, phone number, and password.
+
+| Layer | Technology |
 |---|---|
-| التطبيق | Laravel 12 / PHP 8.3 |
-| قاعدة البيانات | PostgreSQL 16 (فهارس على كل الاستعلامات الثقيلة + بحث trigram) |
-| الجلسات والكاش والطابور | Redis |
-| الواجهة | Vite + CSS خاص، RTL كامل، متجاوب مع الجوال |
-| النشر | Docker Compose (HTTPS تلقائي) **أو** سيرفر Ubuntu عادي (Nginx + PHP-FPM + systemd) |
+| Application | Laravel 12 / PHP 8.3 |
+| Database | PostgreSQL 16 (indexes for heavy queries + trigram search) |
+| Sessions, Cache, and Queues | Redis |
+| Frontend | Vite + Custom CSS, full RTL support, responsive mobile design |
+| Deployment | Docker Compose (automatic HTTPS) **or** a standard Ubuntu server (Nginx + PHP-FPM + systemd) |
 
-## هيكل المستودع
+## Repository Structure
 
+```text
+backend/            Laravel 12 application (app, routes, config, resources/views, public, storage, composer.json, artisan)
+frontend/           Frontend assets (Vite): resources/css and resources/js, built into backend/public/build
+database/           Migrations, seeders, and factories (used directly by Laravel from the repository root, without symbolic links)
+docker/             Caddyfile, Nginx, PHP-FPM, HAProxy, and entrypoint
+tests/              PHPUnit tests (run from backend/: php artisan test)
+Dockerfile          Builds the app and web images
+docker-compose.yml  Production stack (+ docker-compose.scale.yml for scaling)
+.env.example        Production configuration (.env.local.example for local development)
+README.md
+.gitignore
+docs/
+deploy/
+scripts/
+.github/            Documentation, deployment and backup scripts, local development scripts, CI
 ```
-backend/            تطبيق Laravel 12 (app, routes, config, resources/views, public, storage, composer.json, artisan)
-frontend/           أصول الواجهة (Vite): resources/css و resources/js، ويُبنى إلى backend/public/build
-database/           migrations وseeders وfactories (يستخدمها Laravel مباشرة من الجذر، بلا روابط رمزية)
-docker/             Caddyfile وnginx وPHP-FPM وHAProxy وentrypoint
-tests/              اختبارات PHPUnit (تُشغَّل من backend/: php artisan test)
-Dockerfile          بناء صورتي app وweb
-docker-compose.yml  حزمة الإنتاج (+ docker-compose.scale.yml للتوسعة)
-.env.example        إعدادات الإنتاج (.env.local.example للتطوير المحلي)
-README.md  .gitignore
-docs/  deploy/  scripts/  .github/   وثائق، سكربتات النشر والنسخ الاحتياطي، سكربتات التشغيل المحلي، CI
-```
-`.env` واحد في **جذر المستودع** (يقرأه Laravel وdocker compose). أوامر `composer` و`php artisan` من `backend/`، وأوامر `npm` من `frontend/`.
 
-## تشغيل سريع بـ Docker (موصى به)
+A single `.env` file is located in the **repository root** and is read by both Laravel and Docker Compose.
+
+Run `composer` and `php artisan` commands from `backend/`, and `npm` commands from `frontend/`.
+
+## Quick Start with Docker (Recommended)
 
 ```bash
 git clone <your-repo-url> vero-store && cd vero-store
 cp .env.example .env
-echo "APP_KEY=base64:$(openssl rand -base64 32)"   # الصق الناتج في .env مكان APP_KEY
-# عدّل أيضاً في .env: APP_URL, DOMAIN, DB_PASSWORD, REDIS_PASSWORD, RESEND_API_KEY, MAIL_FROM_ADDRESS
-docker compose up -d --build
-docker compose exec app php artisan vero:create-admin 01000000000 --name="اسمك" --email=you@example.com
-docker compose exec app php artisan db:seed --force    # اختياري: أقسام ومنتجات تجريبية
+echo "APP_KEY=base64:$(openssl rand -base64 32)"   # Paste the generated value into .env as APP_KEY
 ```
 
-اربط الدومين (سجل A) بعنوان السيرفر وسيصدر Caddy شهادة HTTPS تلقائياً.
-التفاصيل الكاملة والنشر بدون Docker وعبر GitHub Actions: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
-عدة سيرفرات؟ الصور والإيصالات على Object Storage + CDN: [`docs/STORAGE.md`](docs/STORAGE.md). قياس السعة الحقيقية: [`docs/SCALING.md`](docs/SCALING.md).
+Also configure the following values in `.env`:
 
-## أكواد التحقق والدفع
+- `APP_URL`
+- `DOMAIN`
+- `DB_PASSWORD`
+- `REDIS_PASSWORD`
+- `RESEND_API_KEY`
+- `MAIL_FROM_ADDRESS`
 
-- محليًا فقط: `APP_ENV=local` و`VERO_VERIFICATION_DELIVERY=local_log` مع ترك `RESEND_API_KEY` فاضي. التسجيل ودخول الإدارة يطلبوا رمز عشوائي من ٦ أرقام، يُستخدم مرة واحدة، وموجود في `backend/storage/logs/local-verification.log`. الملف خاص وممنوع ترفعه أو تشاركه. استرجاع كلمة المرور وتغيير البريد يحتاجوا البريد الحقيقي حتى محليًا.
-- على الإنتاج: اضبط `RESEND_API_KEY` و`MAIL_FROM_ADDRESS` بعنوان إرسال مؤكد عند Resend. وجود المفتاح يحوّل الإرسال للبريد الحقيقي تلقائيًا؛ غيابه يمنع التحقق في الإنتاج، ولا يقبل أي رمز بديل. بعد أي تغيير في `.env` أعد إنشاء الحاويات (`docker compose up -d --force-recreate`)، أو نفّذ `php artisan config:cache` وأعد تشغيل العمليات خارج Docker. وضع Docker الأساسي مخصص للإنتاج؛ استخدم التشغيل المحلي لاختبار سجل الأكواد.
-- دخول الإدارة يتطلب رمزًا حتى بعد دخول الموظف من المتجر، وتحتاج جلسة الإدارة إلى تحقق جديد بعد ٣٠ دقيقة. عند تشغيل البريد الحقيقي، الرمز المحلي وتأكيد البريد المحلي لا ينتقلان معه. في قاعدة تجريبية باقية، فعّل البريد الحقيقي أولًا وانتقل لدخول المتجر لإعادة تأكيد بريد حسابك. للإطلاق احذف سجل التجربة واستخدم قاعدة إنتاج مستقلة.
-- جرّب الدفع والإلغاء والاسترداد بحسابات اختبار أولًا. التطبيق لا يرسل أمر رد أموال تلقائيًا. أي حالة غير محسومة تراجع في لوحة البوابة قبل إلغاء الطلب أو رد المخزون؛ راجع [دليل التشغيل](docs/DEPLOYMENT.md) و[Paymob](docs/PAYMOB.md).
-
-## تطوير محلي (Linux / VS Code، بلا Redis ولا Docker)
+Start the application:
 
 ```bash
-./scripts/local-setup.sh   # إعداد كامل: .env، PostgreSQL، الحزم، migrations + بيانات تجريبية، أدمن
-./scripts/local-run.sh     # http://127.0.0.1:8000  (الأدمن: /admin/login)
-./scripts/local-test.sh    # PHPUnit + اختبار دخان + فحوصات أمان
+docker compose up -d --build
 ```
-المتطلبات والتفاصيل ومشاكل شائعة: [`docs/FEDORA-LOCAL.md`](docs/FEDORA-LOCAL.md).
 
-## أقسام المتجر
-الروابط في الشريط العلوي تعتمد على slugs الأقسام: `youth` `men` `women` `kids` `trends` (ينشئها `db:seed`). عند حذف قسم أو إخفائه يُرجع رابطه 404.
-روابط `/menu/...` القديمة تُحوَّل تلقائياً (301) إلى `/shop/...` و`/product/...`.
+Create an administrator account:
 
-## الوثائق
-- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — النشر والتشغيل والنسخ الاحتياطي والتوسّع
-- [`docs/SECURITY-HARDENING.md`](docs/SECURITY-HARDENING.md) — ما تم تحصينه
-- [`docs/ADMIN.md`](docs/ADMIN.md) — دليل لوحة الإدارة والصلاحيات
-- [`docs/LOCAL-RUN.md`](docs/LOCAL-RUN.md) — التشغيل المحلي (Docker أو بدونه، أي نظام)
-- [`docs/LOCAL-ASSISTANT.md`](docs/LOCAL-ASSISTANT.md) — المساعد المحلي (المصدر: `vero-assistant.txt`)
-- [`CHANGELOG.md`](CHANGELOG.md) — ما تغيّر في هذه المراجعة
-- [`SECURITY.md`](SECURITY.md) — الإبلاغ عن الثغرات
+```bash
+docker compose exec app php artisan vero:create-admin 01000000000 --name="Your Name" --email=you@example.com
+```
+
+Optionally, populate the database with sample categories and products:
+
+```bash
+docker compose exec app php artisan db:seed --force
+```
+
+Point your domain's A record to the server IP address. Caddy will automatically issue an HTTPS certificate.
+
+For complete deployment instructions, including deployment without Docker and GitHub Actions, see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+
+For multiple servers, use Object Storage and a CDN for images and receipts: [`docs/STORAGE.md`](docs/STORAGE.md).
+
+For actual capacity and performance measurements, see [`docs/SCALING.md`](docs/SCALING.md).
+
+## Verification Codes and Payments
+
+- **Local development only:** Set `APP_ENV=local` and `VERO_VERIFICATION_DELIVERY=local_log`, while leaving `RESEND_API_KEY` empty. Customer registration and administrator login require a randomly generated six-digit, single-use verification code. Codes are stored in `backend/storage/logs/local-verification.log`. This file is private and must never be uploaded or shared. Password recovery and email changes require a real email address, even in local development.
+
+- **Production:** Configure `RESEND_API_KEY` and `MAIL_FROM_ADDRESS` with a verified sender address in Resend. When the API key is present, verification emails are automatically sent through the real email service. If the key is missing, production verification is disabled, and no fallback verification codes are accepted.
+
+  After changing `.env`, recreate the containers:
+
+  ```bash
+  docker compose up -d --force-recreate
+  ```
+
+  Alternatively, outside Docker, run:
+
+  ```bash
+  php artisan config:cache
+  ```
+
+  Then restart the application processes.
+
+  The default Docker configuration is intended for production. Use local development mode to test verification logs.
+
+- **Administrator security:** Administrator access requires an additional verification code, even after the employee has logged in through the storefront. The administrator session requires fresh verification after 30 minutes.
+
+  Local verification codes and local email confirmations are not carried over when switching to real email delivery.
+
+  If you are using an existing test database, enable real email delivery first, then access the storefront to reverify your account's email address.
+
+  For production launch, remove the test database and use a separate production database.
+
+- **Payment testing:** Test payments, cancellations, and refunds using test accounts first. The application does not automatically issue refund requests.
+
+  Any unresolved transaction must be reviewed in the payment gateway dashboard before cancelling the order or restoring inventory.
+
+  Refer to the [Deployment Guide](docs/DEPLOYMENT.md) and [Paymob Documentation](docs/PAYMOB.md).
+
+## Local Development (Linux / VS Code, Without Redis or Docker)
+
+Run the following scripts:
+
+```bash
+./scripts/local-setup.sh   # Full setup: .env, PostgreSQL, dependencies, migrations, sample data, and admin account
+./scripts/local-run.sh     # Start the application at http://127.0.0.1:8000 (Admin: /admin/login)
+./scripts/local-test.sh    # PHPUnit + smoke tests + security checks
+```
+
+For requirements, detailed instructions, and common troubleshooting issues, see [`docs/FEDORA-LOCAL.md`](docs/FEDORA-LOCAL.md).
+
+## Store Categories
+
+The navigation bar links depend on the following category slugs:
+
+```text
+youth
+men
+women
+kids
+trends
+```
+
+These categories are created by `db:seed`.
+
+When a category is deleted or hidden, its URL returns a 404 response.
+
+Legacy `/menu/...` URLs are automatically redirected using HTTP 301 to `/shop/...` and `/product/...`.
+
+## Documentation
+
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — Deployment, operations, backups, and scaling.
+- [`docs/SECURITY-HARDENING.md`](docs/SECURITY-HARDENING.md) — Security hardening measures.
+- [`docs/ADMIN.md`](docs/ADMIN.md) — Admin dashboard and permissions guide.
+- [`docs/LOCAL-RUN.md`](docs/LOCAL-RUN.md) — Local development (with or without Docker, on any operating system).
+- [`docs/LOCAL-ASSISTANT.md`](docs/LOCAL-ASSISTANT.md) — Local assistant documentation (source: `vero-assistant.txt`).
+- [`CHANGELOG.md`](CHANGELOG.md) — Changes included in this review.
+- [`SECURITY.md`](SECURITY.md) — Security vulnerability reporting.
