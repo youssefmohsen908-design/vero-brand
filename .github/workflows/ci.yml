@@ -16,7 +16,7 @@ jobs:
           --health-cmd "pg_isready -U vero -d vero_test"
           --health-interval 10s --health-timeout 5s --health-retries 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
         with: { php-version: '8.3', extensions: 'mbstring,pgsql,sqlite3,pdo_sqlite,xml,curl,zip,bcmath,gd', coverage: none }
       - uses: actions/setup-node@v4
@@ -60,7 +60,7 @@ jobs:
   docker-smoke:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build from the lock files and start a disposable stack
         run: |
           cp .env.example .env
