@@ -5,7 +5,7 @@
   "keywords": ["laravel", "ecommerce", "clothing-store", "vero"],
   "license": "MIT",
   "require": {"php": "^8.3", "laravel/framework": "^12.0", "league/flysystem-aws-s3-v3": "^3.0"},
-  "require-dev": {"fakerphp/faker": "^1.24", "laravel/pint": "^1.24", "mockery/mockery": "^1.6", "nunomaduro/collision": "^8.9", "phpunit/phpunit": "^11.5"},
+  "require-dev": {"fakerphp/faker": "^1.24", "laravel/pint": "^1.24", "mockery/mockery": "^1.6", "nunomaduro/collision": "^8.9", "phpunit/phpunit": "^13.5"},
   "autoload": {"psr-4": {"App\\": "app/", "Database\\Factories\\": ["../database/factories/", "database/factories/"], "Database\\Seeders\\": ["../database/seeders/", "database/seeders/"]}},
   "autoload-dev": {"psr-4": {"Tests\\": ["../tests/", "tests/"]}},
   "scripts": {"post-autoload-dump": ["Illuminate\\Foundation\\ComposerScripts::postAutoloadDump", "@php artisan package:discover --ansi"], "test": "@php artisan test"},
